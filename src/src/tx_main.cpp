@@ -276,6 +276,12 @@ bool ICACHE_RAM_ATTR ProcessTLMpacket(SX12xxDriverCommon::rx_status const status
 expresslrs_tlm_ratio_e ICACHE_RAM_ATTR UpdateTlmRatioEffective()
 {
   expresslrs_tlm_ratio_e ratioConfigured = (expresslrs_tlm_ratio_e)config.GetTlm();
+#if defined(TARGET_TX_KFT_T12)
+  // KFT Update 34: the MAVLink bridge and the link itself need the receiver to answer.  "std", "off" and "disarmed"
+  // are replaced by 1:2 so a stale / mistyped saved setting can never switch the downlink off (RX LQ 50 %, TX NO-LINK).
+  if (ratioConfigured == TLM_RATIO_STD || ratioConfigured == TLM_RATIO_NO_TLM || ratioConfigured == TLM_RATIO_DISARMED)
+    ratioConfigured = TLM_RATIO_1_2;
+#endif
   // default is suggested rate for TLM_RATIO_STD/TLM_RATIO_DISARMED
   expresslrs_tlm_ratio_e retVal = ExpressLRS_currAirRate_Modparams->TLMinterval;
   bool updateTelemDenom = true;

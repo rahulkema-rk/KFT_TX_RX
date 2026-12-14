@@ -497,6 +497,9 @@ bool ICACHE_RAM_ATTR HandleSendTelemetryResponse()
     // ESP requires word aligned buffer
     WORD_ALIGNED_ATTR OTA_Packet_s otaPkt = {0};
     alreadyTLMresp = true;
+#if defined(TARGET_RX_KFT_F405)
+    kftCnt[KFT_C_TLMSENT]++;
+#endif
     otaPkt.std.type = PACKET_TYPE_TLM;
 
     bool noAirportDataQueued = firmwareOptions.is_airport && apOutputBuffer.size() == 0;

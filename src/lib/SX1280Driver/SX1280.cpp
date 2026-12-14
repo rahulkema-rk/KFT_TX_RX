@@ -4,6 +4,9 @@
 #include "logging.h"
 #include "RFAMP_hal.h"
 #include <math.h>
+#if defined(TARGET_TX_KFT_T12) || defined(TARGET_RX_KFT_F405)
+#include "KftConsole.h"
+#endif
 
 SX1280Hal hal;
 SX1280Driver *SX1280Driver::instance = NULL;
@@ -485,6 +488,9 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, uint8_t size, SX12XX_Rad
     //catch TX timeout
     if (currOpmode == SX1280_MODE_TX)
     {
+#if defined(TARGET_TX_KFT_T12) || defined(TARGET_RX_KFT_F405)
+        kftCnt[KFT_C_TXTO]++;      // previous TX-done never serviced: this packet is NOT sent
+#endif
         DBGLN("Timeout!");
         SetMode(fallBackMode, SX12XX_Radio_All);
         ClearIrqStatus(SX1280_IRQ_RADIO_ALL, SX12XX_Radio_All);
@@ -721,6 +727,20 @@ void ICACHE_RAM_ATTR SX1280Driver::GetLastPacketStats()
     }
 #endif
 }
+
+#if defined(TARGET_TX_KFT_T12) || defined(TARGET_RX_KFT_F405)
+// KFT Update 34: polled fallback for a missed DIO1 interrupt.  Reads the IRQ flags of one radio over SPI and runs the
+// normal ELRS IRQ handler only when TX-done / RX-done / CRC-error is pending (no extra SPI write when nothing is pending).
+bool ICACHE_RAM_ATTR SX1280Driver::KftPollIrqRadio(SX12XX_Radio_Number_t r)
+{
+    if (!instance) return false;
+    uint16_t f = instance->GetIrqStatus(r);
+    if (f == 0xFFFF) return false;                       // no answer on SPI
+    if (!(f & (SX1280_IRQ_TX_DONE | SX1280_IRQ_RX_DONE | SX1280_IRQ_CRC_ERROR))) return false;
+    instance->IsrCallback(r);
+    return true;
+}
+#endif
 
 void ICACHE_RAM_ATTR SX1280Driver::IsrCallback_1()
 {

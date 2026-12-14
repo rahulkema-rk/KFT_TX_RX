@@ -36,6 +36,9 @@ enum { KFT_C_IRQ_RX = 0,   // RX-done interrupts (any packet incl. CRC errors)
        KFT_C_TXDONE,       // transmit-done interrupts
        KFT_C_POLLHIT,      // radio IRQs that only the polling fallback caught (DIO1 interrupt missed them)
        KFT_C_BUSYTO,       // times the E28 BUSY line stayed high > 1 ms (BUSY wire stuck/loaded)
+       KFT_C_TXTO,         // Update 34: TXnb found the radio still in TX mode = the previous TX-done was never serviced
+                           //            (driver then skips that packet).  Must stay 0; growing = DIO1/TX-done problem.
+       KFT_C_TLMSENT,      // Update 34 (RX): telemetry packets handed to the radio
        KFT_C_COUNT };
 extern volatile uint32_t kftCnt[KFT_C_COUNT];
 extern volatile bool kftPollPause;   // true = timer poll stands aside (rfscan / rssi / cw own the radio)

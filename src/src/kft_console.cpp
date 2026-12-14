@@ -206,10 +206,10 @@ void kftUartBegin(const char *role)
     kftBootLogf("\r\n\r\n=== KFT %s boot (ELRS 3.5.0-kft) ===\r\n", role);
     kftBootLogf("STM32 UART OK  (115200 8N1, PA9 = TX, PA10 = RX)\r\n");
 #if !defined(KFT_MCU_H743)
-    kftBootLogf("MCU: STM32F405RGT7 (KFT F405 board), firmware KFT Update 33b\r\n");
+    kftBootLogf("MCU: STM32F405RGT7 (KFT F405 board), firmware KFT Update 35\r\n");
 #endif
 #if defined(KFT_MCU_H743)
-    kftBootLogf("MCU: STM32H743VGT6 (KFT V2 board), firmware KFT Update 33b\r\n");
+    kftBootLogf("MCU: STM32H743VGT6 (KFT V2 board), firmware KFT Update 35\r\n");
 #endif
     kftBootLogf("reset cause: %s\r\n", kftResetCauseText());
     const char *cs = (kft_clock_status == 1) ? "HSE crystal OK" : (kft_clock_status == 2) ? "HSE missing - running from HSI" : (kft_clock_status == 3) ? "HSE frequency wrong - running from HSI" : "unknown";
@@ -345,21 +345,57 @@ static void kftPollTick()
 {
     if (kftPollBusy || kftPollPause) return;
     kftPollBusy = true;
+#if defined(KFT_MCU_H743)
+    // Update 34: H743 boards poll BOTH radios, but only service a radio whose IRQ flags show TX-done / RX-done / CRC.
+    // If the DIO1 interrupt works it has already cleared the flags and this finds nothing (POLLHIT stays ~0).
+    // Update 35: NEVER wait inside this 10 kHz tick.  A radio whose BUSY line is high is skipped (checked again 100 us
+    // later) instead of spinning up to 1 ms in WaitOnBusy - in Update 34/34a that could eat the whole CPU and freeze
+    // the console.  And at most one radio is read per tick (alternating), so a tick costs one short SPI read.
+    static bool second = false;
+    bool hit = false;
+    second = !second && (GPIO_PIN_NSS_2 != UNDEF_PIN);
+    if (!second) { if (digitalRead(GPIO_PIN_BUSY) == LOW) hit = SX1280Driver::KftPollIrqRadio(SX12XX_Radio_1); }
+    else         { if (digitalRead(GPIO_PIN_BUSY_2) == LOW) hit = SX1280Driver::KftPollIrqRadio(SX12XX_Radio_2); }
+    if (hit) kftCnt[KFT_C_POLLHIT]++;
+#else
     uint32_t before = kftCnt[KFT_C_IRQ_RX] + kftCnt[KFT_C_TXDONE];
     SX1280Driver::KftPollIrq();
     if (kftCnt[KFT_C_IRQ_RX] + kftCnt[KFT_C_TXDONE] != before) kftCnt[KFT_C_POLLHIT]++;
+#endif
     kftPollBusy = false;
 }
 
+#if defined(KFT_MCU_H743)
+// EXTI IRQ number for a DIO1 pin (H743: EXTI0..4 have their own vectors, 5-9 and 10-15 are shared)
+static IRQn_Type kftExtiIrq(uint32_t pin)
+{
+    uint32_t n = STM_PIN(digitalPinToPinName(pin));
+    switch (n)
+    {
+    case 0: return EXTI0_IRQn;
+    case 1: return EXTI1_IRQn;
+    case 2: return EXTI2_IRQn;
+    case 3: return EXTI3_IRQn;
+    case 4: return EXTI4_IRQn;
+    default: return (n <= 9) ? EXTI9_5_IRQn : EXTI15_10_IRQn;
+    }
+}
+#endif
+
 void kftRadioPoll()
 {
-#if defined(KFT_MCU_H743) && !defined(KFT_RADIO_POLL)
-    // H743 boards: BUSY and DIO1 of both radios are on proper GPIOs, so stock ELRS interrupts are used.
-    // The 10 kHz SPI poll of the F405 boards would collide with the DIO1 interrupt on the shared SPI bus.
-    return;
+#if defined(KFT_MCU_H743) && defined(KFT_NO_RADIO_POLL)
+    return;                                     // build option: stock ELRS interrupts only (Update 33 behaviour)
 #endif
     // called from the main loop: just starts the timer the first time, nothing else
     if (kftPollTim) return;
+#if defined(KFT_MCU_H743)
+    // Update 34: the DIO1 interrupts (stm32duino default priority 6) could pre-empt the ELRS hwTimer ISR (priority 14) in
+    // the middle of an SPI transfer to the radios.  Put DIO1, hwTimer and this poll on the SAME priority (14): they can
+    // never interrupt each other, so one SPI transfer always finishes before the next one starts.
+    HAL_NVIC_SetPriority(kftExtiIrq(GPIO_PIN_DIO1), 14, 0);
+    if (GPIO_PIN_DIO1_2 != UNDEF_PIN) HAL_NVIC_SetPriority(kftExtiIrq(GPIO_PIN_DIO1_2), 14, 0);
+#endif
     kftPollTim = new HardwareTimer(TIM7);
     kftPollTim->setOverflow(10000, HERTZ_FORMAT);
     kftPollTim->setInterruptPriority(14, 0);   // same level as the ELRS hwTimer (TIM1): the two can never nest
@@ -388,7 +424,9 @@ void kftRfReport(char *buf, size_t n)
                   (unsigned long)kftCnt[KFT_C_IRQ_RX], (unsigned long)kftCnt[KFT_C_BADCRC],
                   (unsigned long)kftCnt[KFT_C_PKT_OK], (unsigned long)kftCnt[KFT_C_TXDONE]);
     w += snprintf(buf + w, n - w, "busy timeouts     : %lu (BUSY stayed high > 1 ms; should stay 0)\r\n", (unsigned long)kftCnt[KFT_C_BUSYTO]);
-    w += snprintf(buf + w, n - w, "note              : DIO1/BUSY interrupts are used directly (no 10 kHz poll on the H743 board).\r\n");
+    w += snprintf(buf + w, n - w, "tx timeouts       : %lu (TX-done never serviced -> packet skipped; must stay 0)\r\n", (unsigned long)kftCnt[KFT_C_TXTO]);
+    w += snprintf(buf + w, n - w, "poll hits         : %lu (radio events the 10 kHz SPI poll had to service because DIO1 did not;\r\n"
+                                  "                    ~0 = DIO1 interrupt works, about equal to tx-done = DIO1 wire/EXTI not working, poll covers it)\r\n", (unsigned long)kftCnt[KFT_C_POLLHIT]);
     (void)w;
     return;
 #endif

@@ -15,6 +15,7 @@ class SX1280Driver: public SX12xxDriverCommon
 {
 public:
     static void KftPollIrq() { IsrCallback_1(); }   // KFT: lets the main loop service a radio IRQ the DIO1 interrupt missed
+    static bool KftPollIrqRadio(SX12XX_Radio_Number_t r);   // KFT Update 34: read IRQ flags over SPI, service only if something is pending
     static SX1280Driver *instance;
 
 

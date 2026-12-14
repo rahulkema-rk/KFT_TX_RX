@@ -11,6 +11,7 @@
 #include "common.h"
 #include "config.h"
 #include "POWERMGNT.h"
+#include "CRSF.h"
 #include "crsf_protocol.h"
 #include "logging.h"
 #include "KftChat.h"
@@ -23,7 +24,7 @@ extern "C" volatile uint32_t kft_hse_measured_hz;
 #define KFT_HAS_USB_CLI 1
 #endif
 
-static bool streamOn = false;
+static bool streamOn = true;     // Update 35: change-stream is ON from power-up (stick/switch/button moves print by themselves)
 static bool streamRaw = false;
 static char line[48];
 static uint8_t linePos = 0;
@@ -176,9 +177,19 @@ static void mavUsbByte(uint8_t b)
     else if (asmLen >= sizeof(asmBuf)) asmLen = 0;
 }
 
+#if defined(KFT_MCU_H743)
+static bool kftUsbConsole = false;     // set when a person types on the USB-C port
+#endif
+
 void kftCliPrint(const char *fmt, ...)
 {
+#if defined(KFT_MCU_H743)
+    // Update 35: USB-C carries console text ONLY after somebody typed on it (terminal program), never on its own,
+    // so Mission Planner on the same port only ever sees MAVLink.  The main console stays on USB-B (CP2102N).
+    bool usb = kftUsbConsole && !kftMavUsbActive();
+#else
     bool usb = SerialUSB.dtr() && !kftMavUsbActive();
+#endif
     bool uart = kftUartActive();
     if (!usb && !uart) return;                                 // nobody listening
     static char buf[1024];                                     // static: keep the stack small
@@ -203,7 +214,7 @@ void kftMavDownlink(const uint8_t *p, int n)
 
 static void mavStatus()
 {
-    kftCliPrint("KFT firmware: Update 33b\r\n");
+    kftCliPrint("KFT firmware: Update 35\r\n");
     kftCliPrint("MAVLink bridge (USB-C COM port <-> radio):\r\n");
     kftCliPrint("  USB port is in %s mode%s\r\n", kftMavUsbActive() ? "MAVLINK" : "console", kftMavUsbActive() ? " (console text is not sent to USB now)" : " (switches to MAVLink by itself when Mission Planner sends a MAVLink packet or MAVLink arrives from the receiver)");
     kftCliPrint("  PC to radio: %lu frames (%lu bytes), repeats skipped %lu, dropped (queue full) %lu;  radio to PC: %lu bytes, last data from the receiver %s\r\n",
@@ -243,7 +254,8 @@ void kftCliBegin()
     kftUartBegin("TX");     // UART console (PA9/PA10); no-op in the DEBUG env
 }
 
-bool kftCliStreamEnabled() { return streamOn; }
+static bool kftTyping();
+bool kftCliStreamEnabled() { return streamOn && (streamRaw || !kftTyping()); }   // Update 35: paused while a command is being typed
 bool kftCliStreamRaw() { return streamRaw; }
 
 static const char *stateName()
@@ -276,7 +288,7 @@ static void printStatus()
 {
     uint32_t hz = 1000000UL / ExpressLRS_currAirRate_Modparams->interval;
 #if defined(KFT_MCU_H743)
-    kftCliPrint("ELRS %s  target KFT_T12_H743 (STM32H743VGT6, T12 V2)  KFT Update 33b\r\n", "3.5.0-kft");
+    kftCliPrint("ELRS %s  target KFT_T12_H743 (STM32H743VGT6, T12 V2)  KFT Update 35\r\n", "3.5.0-kft");
     kftCliPrint("clock: status=%u (1=8 MHz crystal ok 2=no crystal, HSI) SYSCLK=%lu Hz (expected 400000000)\r\n",
                 (unsigned)kft_clock_status, (unsigned long)SystemCoreClock);
     kftCliPrint("radios: %s\r\n", (GPIO_PIN_NSS_2 != UNDEF_PIN) ? "2 (RF1 = U2, RF2 = U13, ELRS dual-radio mode)" : "1 (RF1 = U2 only, single-radio build)");
@@ -285,11 +297,25 @@ static void printStatus()
     kftCliPrint("clock: status=%u (1=HSE ok 2=no HSE 3=HSE!=HSE_VALUE) HSE measured=%lu Hz SYSCLK=%lu Hz\r\n",
                 (unsigned)kft_clock_status, (unsigned long)kft_hse_measured_hz, (unsigned long)SystemCoreClock);
 #endif
-    kftCliPrint("link : %s\r\n", stateName());
+    kftCliPrint("link : %s   uptime %lu s\r\n", stateName(), (unsigned long)(millis() / 1000));
     kftCliPrint("rf   : packets sent %lu  telemetry heard %lu  (RX not bound/linked => heard stays 0)\r\n", (unsigned long)kftCnt[KFT_C_TXDONE], (unsigned long)kftCnt[KFT_C_PKT_OK]);
-    kftCliPrint("rate : idx %u (%lu Hz)   tlm ratio enum %u   power enum %u (min %u max %u)\r\n",
-                config.GetRate(), (unsigned long)hz, config.GetTlm(), config.GetPower(),
+    kftCliPrint("rate : idx %u (%lu Hz)   tlm ratio enum %u, in use on air 1:%u   power enum %u (min %u max %u)\r\n",
+                config.GetRate(), (unsigned long)hz, config.GetTlm(), (unsigned)ExpressLRS_currTlmDenom, config.GetPower(),
                 (unsigned)POWERMGNT::getMinPower(), (unsigned)POWERMGNT::getMaxPower());
+#if defined(KFT_MCU_H743)
+    {
+        static const char *const rm[4] = { "gemini", "ant1", "ant2", "switch" };
+        kftCliPrint("radio: mode %s   tx-timeouts %lu (must stay 0)   poll hits %lu   rx-irq %lu  bad-crc %lu  busy-timeouts %lu\r\n",
+                    (GPIO_PIN_NSS_2 != UNDEF_PIN) ? rm[config.GetAntennaMode() & 3] : "single", (unsigned long)kftCnt[KFT_C_TXTO],
+                    (unsigned long)kftCnt[KFT_C_POLLHIT], (unsigned long)kftCnt[KFT_C_IRQ_RX], (unsigned long)kftCnt[KFT_C_BADCRC], (unsigned long)kftCnt[KFT_C_BUSYTO]);
+        if (kftCnt[KFT_C_TXTO] > 10)
+            kftCliPrint("  >> tx-timeouts growing: TX-done is not being serviced (radio SPI / DIO1 problem) - half the packets are skipped\r\n");
+        else if (connectionState != connected && kftCnt[KFT_C_TXDONE] > 2000 && kftCnt[KFT_C_IRQ_RX] == 0)
+            kftCliPrint("  >> sending fine but NOTHING heard back: check the receiver is on, bound, and its console says LQ ~100%% (not 50%%)\r\n");
+        else if (connectionState != connected && kftCnt[KFT_C_IRQ_RX] > 0 && kftCnt[KFT_C_PKT_OK] == 0)
+            kftCliPrint("  >> packets heard but all rejected (bad CRC): different binding phrase / firmware family on the receiver\r\n");
+    }
+#endif
     kftCliPrint("UID  : %02X:%02X:%02X:%02X:%02X:%02X\r\n", UID[0], UID[1], UID[2], UID[3], UID[4], UID[5]);
     kftCliPrint("armed: %s (CH5)\r\n", CRSF_to_BIT(ChannelData[4]) ? "YES" : "no");
 }
@@ -299,7 +325,7 @@ static void printHelp()
     kftCliPrint("%s", "commands:\r\n");
     kftCliPrint("%s", "  status            clock / link / rate / power / UID\r\n");
     kftCliPrint("%s", "  chat              chat with the receiver (then just type text; chat off or /exit to leave).  say <text> sends one message\r\n");
-    kftCliPrint("%s", "  stream on|raw|off  on = print a line only when something MOVES (quiet); raw = full dump 5 times a second; any key stops\r\n");
+    kftCliPrint("%s", "  stream on|raw|off  on (default at power-up) = print a line when something MOVES; raw = full dump 5 times a second (any key stops); off = quiet\r\n");
     kftCliPrint("%s", "  rates             list packet rates (index, Hz)\r\n");
     kftCliPrint("%s", "  rate <idx>        set packet rate\r\n");
     kftCliPrint("%s", "  tlm <0-9>         telemetry ratio enum (0=std 1=off 2=1:128 .. 8=1:2 9=disarmed)\r\n");
@@ -349,7 +375,7 @@ static void handleCmd(char *s)
         streamRaw = arg && !strcmp(arg, "raw");
         if (!streamOn) kftCliPrint("stream off\r\n");
         else if (streamRaw) kftCliPrint("stream RAW: full dump 5 times a second (press any key to stop)\r\n");
-        else kftCliPrint("stream on: a line is printed ONLY when a stick / switch / button changes. Nothing printed = nothing moved. Press any key to stop.\r\n");
+        else kftCliPrint("stream on: a line is printed ONLY when a stick / switch / button changes (pauses while you type). stream off = quiet.\r\n");
     }
     else if (!strcmp(cmd, "rates")) printRates();
     else if (!strcmp(cmd, "rate") && arg)
@@ -540,6 +566,7 @@ static void handleLine(char *s)
 }
 
 bool kftCliChatActive() { return chatMode; }
+static bool kftTyping() { return linePos > 0 || chatMode; }
 
 static void chatPoll()
 {
@@ -556,9 +583,9 @@ static void chatPoll()
 
 static void feedChar(int c, bool echo)
 {
-    if (streamOn)   // any key stops the live stream, so you never have to type "stream off" among the scrolling lines
+    if (streamOn && streamRaw)   // any key stops the RAW dump (the normal change-stream stays on; it pauses while you type)
     {
-        streamOn = false;
+        streamOn = false; streamRaw = false;
         linePos = 0;
         kftCliPrint("\r\nstream off (key pressed)\r\n> ");
         return;
@@ -583,6 +610,28 @@ void kftCliPoll()
 {
     static bool lastDtr = false;
     bool dtr = SerialUSB.dtr();
+#if defined(KFT_MCU_H743)
+    // Update 34: USB-C = MAVLink only.  Mission Planner may open the port with or without DTR; nothing is dropped while
+    // MAVLink flows, no console banner is ever written into the MAVLink stream, every byte from the PC goes to the radio.
+    if (!dtr && !kftMavUsbActive()) { txTail = txHead; kftUsbConsole = false; }   // port closed: forget the USB console
+    (void)lastDtr;
+    while (SerialUSB.available() > 0)
+    {
+        int c = SerialUSB.read();
+        if (c < 0) break;
+        if (c == 0xFD || c == 0xFE || kftMavUsbActive())
+        {
+            kftUsbConsole = false;                             // MAVLink owns the port now
+            mavUsbByte((uint8_t)c);
+            mavUsbUntil = millis() + 5000;
+        }
+        else if ((c >= 32 && c < 127) || c == '\r' || c == '\n' || c == 8 || c == 127)
+        {
+            if (!kftUsbConsole) { kftUsbConsole = true; kftCliPrint("\r\nKFT T12 console on USB-C (main console = USB-B) - type help\r\n> "); }
+            feedChar(c, false);
+        }
+    }
+#else
     if (dtr && !lastDtr)
     {
         kftCliPrint("\r\nKFT T12 console ready (ELRS 3.5.0-kft) - type help\r\n");
@@ -600,6 +649,7 @@ void kftCliPoll()
         if (kftMavUsbActive()) { mavUsbByte((uint8_t)c); mavUsbUntil = millis() + 5000; }
         else feedChar(c, false);
     }
+#endif
     int uc;
     while ((uc = kftUartRead()) >= 0)
     {
