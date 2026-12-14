@@ -21,6 +21,7 @@ void StubbornSender::setMaxPackageIndex(uint8_t maxPackageIndex)
 void StubbornSender::ResetState()
 {
     bytesLastPayload = 0;
+    chunkOnAir = false;
     currentOffset = 0;
     currentPackage = 1;
     telemetryConfirmExpectedValue = true;
@@ -42,6 +43,8 @@ void StubbornSender::SetDataToTransmit(uint8_t* dataToTransmit, uint8_t lengthTo
 
     length = lengthToTransmit;
     data = dataToTransmit;
+    bytesLastPayload = 0;
+    chunkOnAir = false;
     currentOffset = 0;
     currentPackage = 1;
     waitCount = 0;
@@ -56,11 +59,11 @@ uint8_t StubbornSender::GetCurrentPayload(uint8_t *outData, uint8_t maxLen)
 {
     uint8_t packageIndex;
 
-    bytesLastPayload = 0;
     switch (senderState)
     {
     case RESYNC:
     case RESYNC_THEN_SEND:
+        bytesLastPayload = 0;
         packageIndex = maxPackageIndex;
         break;
     case SEND_PENDING:
@@ -69,7 +72,26 @@ uint8_t StubbornSender::GetCurrentPayload(uint8_t *outData, uint8_t maxLen)
         // fallthrough
     case SENDING:
         {
-            bytesLastPayload = std::min((uint8_t)(length - currentOffset), maxLen);
+            uint8_t want = std::min((uint8_t)(length - currentOffset), maxLen);
+            // KFT Update 48: a piece that is repeated must be repeated with exactly the same size.  In 333 Hz Full the
+            // link-statistics packets carry 6 data bytes and the other telemetry packets 10.  Upstream re-cut the piece to
+            // the size of the packet at hand: when the receiver had already taken the first copy (10 bytes) and the confirm
+            // then arrived for the repeat (6 bytes), the sender advanced by 6 while the receiver advanced by 10 - bytes were
+            // lost or doubled and the MAVLink stream broke ("bad" counter, lost parameters).  Every uplink MAVLink packet
+            // forces a link-statistics packet, so this happened mostly while parameters were loading.
+            // A packet of the wrong size now carries an index the receiver ignores (never 0, 1, its current index or
+            // resync), and the piece waits for a packet of its own size.
+            if (chunkOnAir && want != bytesLastPayload)
+            {
+                uint8_t skipIndex = (uint8_t)(currentPackage + 2);
+                if (skipIndex < maxPackageIndex)
+                {
+                    packageIndex = skipIndex;
+                    break;
+                }
+            }
+            bytesLastPayload = want;
+            chunkOnAir = true;
             // If this is the last data chunk, and there has been at least one other packet
             // skip the blank packet needed for WAIT_UNTIL_NEXT_CONFIRM
             if (currentPackage > 1 && (currentOffset + bytesLastPayload) >= length)
@@ -81,6 +103,7 @@ uint8_t StubbornSender::GetCurrentPayload(uint8_t *outData, uint8_t maxLen)
         }
         break;
     default:
+        bytesLastPayload = 0;
         packageIndex = 0;
     }
 
@@ -106,6 +129,8 @@ void StubbornSender::ConfirmCurrentPayload(bool telemetryConfirmValue)
         }
 
         currentOffset += bytesLastPayload;
+        bytesLastPayload = 0;
+        chunkOnAir = false;
         if (currentOffset >= length)
         {
             // A 0th packet is always requred so the reciver can

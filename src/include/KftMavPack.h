@@ -21,11 +21,12 @@
 
 namespace kftpk {
 
-enum : uint8_t { MARK_CTX = 0xF1, MARK_RC = 0xF2, MARK_PRM = 0xF3 };
+enum : uint8_t { MARK_CTX = 0xF1, MARK_RC = 0xF2, MARK_PRM = 0xF3, MARK_ATT = 0xF4 };
 enum { MAXITEM = 64 };                       // longest compact item including mark, length and checksum
 enum { RC_N = 18 };                          // RC_CHANNELS carries 18 channels
 static const uint8_t CRC_EXTRA_RC = 118;     // RC_CHANNELS
 static const uint8_t CRC_EXTRA_PARAM = 220;  // PARAM_VALUE
+static const uint8_t CRC_EXTRA_ATT = 39;     // ATTITUDE
 
 static inline uint16_t x25(uint16_t crc, uint8_t b)
 {
@@ -59,6 +60,33 @@ static inline uint16_t buildFrame(uint8_t *out, bool v1, uint8_t seq, uint8_t sy
     out[n + 1] = (uint8_t)(crc >> 8);
     return (uint16_t)(n + 2);
 }
+
+// ---- Update 48: frame check and the "missing parameters" message ---------------------------------------------------
+// true = the unsigned frame f[0..n) carries the right X.25 checksum for crc_extra
+static inline bool frameCrcOk(const uint8_t *f, uint16_t n, uint8_t crcExtra)
+{
+    if (n < 8) return false;
+    uint16_t crc = 0xFFFF;
+    for (uint16_t i = 1; i < n - 2; i++) crc = x25(crc, f[i]);
+    crc = x25(crc, crcExtra);
+    return f[n - 2] == (uint8_t)(crc & 0xFF) && f[n - 1] == (uint8_t)(crc >> 8);
+}
+// crc_extra of the messages the flight controller sends most (MAVLink common).  0 = not in this list.
+static inline uint8_t crcExtraOf(uint32_t id)
+{
+    switch (id)
+    {
+    case 0: return 50;    case 1: return 124;  case 22: return 220; case 24: return 24;  case 30: return 39;
+    case 33: return 104;  case 65: return 118; case 74: return 20;  case 77: return 143; case 253: return 83;
+    default: return 0;
+    }
+}
+// TX -> RX (uplink), MAVLink 2 frame, never forwarded to the flight controller: "these parameters are missing in the
+// transmitter's cache, ask the flight controller for them".  Payload 10 bytes: first index (uint16, multiple of 64) and a
+// 64-bit map, bit i = parameter first+i is missing.  One 22-byte frame asks for up to 64 parameters (64 PARAM_REQUEST_READ
+// would be about 1 KB on the radio uplink).
+static const uint32_t MSG_KFT_PRM_NEED = 42900;
+static const uint8_t CRC_EXTRA_NEED = 0x4B;
 
 // ---- small helpers -------------------------------------------------------------------------------------------------
 static inline uint8_t chkOf(const uint8_t *p, uint8_t n)
@@ -156,7 +184,7 @@ struct Enc
         while (len < 16 && id[len]) len++;
         if (len == 0 || type > 15) return 0;
         for (uint8_t i = len; i < 16; i++) if (id[i]) return 0;
-        bool key = !prmChain || idx != (uint16_t)(prevIdx + 1) || cnt != prevCnt || sinceKey >= 63;
+        bool key = true;   // Update 40: every parameter item is self-contained (a lost item can no longer corrupt the next ones)
         uint8_t pre = 0;
         if (!key)
             while (pre + 1 < len && pre < 15 && pre < lastLen && lastName[pre] == (char)id[pre]) pre++;
@@ -175,6 +203,26 @@ struct Enc
         return seal(out, MARK_PRM, n);
     }
 
+    // ATTITUDE item (Update 41): angles in 0.0001 rad, rates in 0.001 rad/s, 15 bytes instead of 40 on the radio.
+    // pl = the 28-byte ATTITUDE payload (time_boot_ms, roll, pitch, yaw, rollspeed, pitchspeed, yawspeed).  Self-contained.
+    uint8_t attItem(uint8_t *out, const uint8_t *pl)
+    {
+        uint8_t *b = out + 2;
+        for (int i = 0; i < 6; i++)
+        {
+            float f;
+            memcpy(&f, pl + 4 + 4 * i, 4);
+            float scale = (i < 3) ? 10000.0f : 1000.0f;
+            float v = f * scale;
+            if (!(v == v)) v = 0;                         // NaN
+            if (v > 32767.0f) v = 32767.0f;
+            if (v < -32767.0f) v = -32767.0f;
+            int16_t q = (int16_t)(v >= 0 ? v + 0.5f : v - 0.5f);
+            b[2 * i] = (uint8_t)(q & 0xFF); b[2 * i + 1] = (uint8_t)((uint16_t)q >> 8);
+        }
+        return seal(out, MARK_ATT, 12);
+    }
+
 private:
     static const uint16_t *zeros() { static const uint16_t z[RC_N] = {0}; return z; }
 };
@@ -191,14 +239,14 @@ struct Dec
     char lastName[16];
     uint8_t lastLen;
     uint16_t prevIdx, prevCnt;
-    uint32_t nCtx, nRc, nPrm, nErr, nSkip, bytesIn, bytesOut;
+    uint32_t nCtx, nRc, nPrm, nErr, nSkip, bytesIn, bytesOut, nAtt;
 
     Dec() { memset(this, 0, sizeof(*this)); }
     void reset()                                    // statistics are kept
     {
-        uint32_t c = nCtx, r = nRc, p = nPrm, e = nErr, s = nSkip, bi = bytesIn, bo = bytesOut;
+        uint32_t c = nCtx, r = nRc, p = nPrm, e = nErr, s = nSkip, bi = bytesIn, bo = bytesOut, at = nAtt;
         memset(this, 0, sizeof(*this));
-        nCtx = c; nRc = r; nPrm = p; nErr = e; nSkip = s; bytesIn = bi; bytesOut = bo;
+        nCtx = c; nRc = r; nPrm = p; nErr = e; nSkip = s; bytesIn = bi; bytesOut = bo; nAtt = at;
     }
 
     // One complete item (mark .. checksum).  Writes a rebuilt MAVLink frame to out (>= 60 bytes).
@@ -284,6 +332,22 @@ struct Dec
             bytesOut += m;
             return m;
         }
+        if (it[0] == MARK_ATT)
+        {
+            if (blen != 12) { nErr++; return -1; }
+            uint8_t pl[28];
+            pl[0] = (uint8_t)timeMs; pl[1] = (uint8_t)(timeMs >> 8); pl[2] = (uint8_t)(timeMs >> 16); pl[3] = (uint8_t)(timeMs >> 24);
+            for (int i = 0; i < 6; i++)
+            {
+                int16_t q = (int16_t)(uint16_t)(b[2 * i] | (b[2 * i + 1] << 8));
+                float f = (float)q / ((i < 3) ? 10000.0f : 1000.0f);
+                memcpy(pl + 4 + 4 * i, &f, 4);
+            }
+            nAtt++;
+            uint16_t m = buildFrame(out, v1, seq++, sys, comp, 30, pl, 28, CRC_EXTRA_ATT);
+            bytesOut += m;
+            return m;
+        }
         nErr++;
         return -1;
     }
@@ -299,26 +363,28 @@ struct Splitter
 
     void reset() { len = 0; need = 0; }
 
-    // 0 = not complete yet, 1 = a raw MAVLink frame is in buf[0..len), 2 = a compact item is in buf[0..len)
+    // 0 = not complete yet, 1 = a raw MAVLink frame is in buf[0..len), 2 = a compact item is in buf[0..len),
+    // 3 = (Update 48) buf[0] was not a real start: the caller feeds buf[1..len) again, then calls done().
     // After 1 or 2 the caller uses buf/len and then calls done().  Bytes outside a frame / item are skipped.
     int feed(uint8_t b)
     {
         if (len == 0)
         {
-            if (b == 0xFD || b == 0xFE || (b >= MARK_CTX && b <= MARK_PRM)) { buf[0] = b; len = 1; need = 0; }
+            if (b == 0xFD || b == 0xFE || (b >= MARK_CTX && b <= MARK_ATT)) { buf[0] = b; len = 1; need = 0; }
             return 0;
         }
         buf[len++] = b;
-        bool item = buf[0] >= MARK_CTX && buf[0] <= MARK_PRM;
+        bool item = buf[0] >= MARK_CTX && buf[0] <= MARK_ATT;
         if (len == 2)
         {
             if (item) need = (uint16_t)(buf[1] + 3);
             else need = (buf[0] == 0xFD) ? (uint16_t)(12 + buf[1]) : (uint16_t)(8 + buf[1]);
-            if (item && need > MAXITEM) { len = 0; need = 0; return 0; }
+            if (item && need > MAXITEM) return 3;
         }
         else if (len == 3 && buf[0] == 0xFD && (buf[2] & 1)) need = (uint16_t)(need + 13);   // signed frame
+        else if (len == 4 && buf[0] == 0xFD && ((buf[2] & 0xFE) || buf[3])) return 3;       // Update 48: impossible MAVLink 2 flags
         if (need && len >= need) return item ? 2 : 1;
-        if (len >= sizeof(buf)) { len = 0; need = 0; }
+        if (len >= sizeof(buf)) return 3;
         return 0;
     }
     void done() { len = 0; need = 0; }

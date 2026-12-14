@@ -31,6 +31,7 @@ private:
     uint8_t length;
     uint8_t currentOffset;
     uint8_t bytesLastPayload;
+    bool chunkOnAir;            // KFT Update 48: the current piece went out at least once and is not confirmed yet
     uint8_t currentPackage;
     bool telemetryConfirmExpectedValue;
     uint16_t waitCount;

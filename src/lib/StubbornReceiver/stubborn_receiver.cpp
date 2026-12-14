@@ -75,6 +75,13 @@ void StubbornReceiver::ReceiveData(uint8_t const packageIndex, uint8_t const * c
     // skip the resync process entirely and just pretend this is a fresh boot too
     else if (packageIndex == 1 && currentPackage > 1)
     {
+        // KFT Update 48: currentPackage == 2 means piece 1 was accepted a moment ago and this is the same piece again (the
+        // sender did not see our confirm in time).  Upstream reset here, which also reset telemetryConfirm to false: for every
+        // second package the confirm then pointed the wrong way, the sender waited ~60 packets, gave up (RESYNC) and the whole
+        // package (about 4 parameters) was lost.  Our confirm already says "got piece 1": keep everything and ignore it.
+        // Only when the bytes are identical; a different piece 1 is a real restart of the sender (upstream behaviour).
+        if (currentPackage == 2 && currentOffset > 0 && dataLen >= currentOffset && memcmp(data, receiveData, currentOffset) == 0)
+            return;
         ResetState();
         acceptData = true;
     }

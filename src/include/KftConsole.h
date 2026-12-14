@@ -1,3 +1,6 @@
+// KFT Update 41 baseline: the TX and RX builds of Update 41 used different versions of this file
+// (two separate source trees). Both are kept here unchanged: TARGET_TX = transmitter version, else receiver version.
+#if defined(TARGET_TX)
 #pragma once
 // =============================================================================
 //  KFT shared console services (TX and RX boards)
@@ -36,9 +39,6 @@ enum { KFT_C_IRQ_RX = 0,   // RX-done interrupts (any packet incl. CRC errors)
        KFT_C_TXDONE,       // transmit-done interrupts
        KFT_C_POLLHIT,      // radio IRQs that only the polling fallback caught (DIO1 interrupt missed them)
        KFT_C_BUSYTO,       // times the E28 BUSY line stayed high > 1 ms (BUSY wire stuck/loaded)
-       KFT_C_TXTO,         // Update 34: TXnb found the radio still in TX mode = the previous TX-done was never serviced
-                           //            (driver then skips that packet).  Must stay 0; growing = DIO1/TX-done problem.
-       KFT_C_TLMSENT,      // Update 34 (RX): telemetry packets handed to the radio
        KFT_C_COUNT };
 extern volatile uint32_t kftCnt[KFT_C_COUNT];
 extern volatile bool kftPollPause;   // true = timer poll stands aside (rfscan / rssi / cw own the radio)
@@ -55,3 +55,59 @@ void kftMavPortEnd();
 int  kftMavPortRead();
 void kftMavPortWrite(const uint8_t *p, int n);
 void kftMavPortPoll();
+
+#else // receiver version
+#pragma once
+// =============================================================================
+//  KFT shared console services (TX and RX boards)
+//   * UART console on USART1 : PA9 = TX (STM32 -> adapter RX), PA10 = RX, 115200 8N1.
+//     Works with any 3.3 V USB-TTL adapter (FTDI, CH340, CP2102) and Tera Term / PuTTY.
+//   * Boot log: start-up messages are printed immediately AND remembered, so the `boot`
+//     command can show them again later.
+//   * E28 / SX1281 radio self-check (SPI chip-revision read) run once after Radio.Begin().
+//  Everything is non-blocking.  Not built into the TX *_DEBUG env (ELRS logging owns USART1 there).
+// =============================================================================
+#include <stdint.h>
+#include <stddef.h>
+
+void kftUartBegin(const char *role);            // idempotent; role = "TX" or "RX"
+bool kftUartActive();
+void kftUartQueue(const char *p, int n);        // queue raw bytes for the UART (drops if full)
+void kftUartPoll();                             // flush queue, heartbeat (call every loop)
+int  kftUartRead();                             // next received byte or -1
+void kftUartNoteInput();                        // user typed something: stop heartbeat
+void kftUartMute(bool on);                      // on = all console text is dropped (the UART carries MAVLink instead)
+void kftUartRaw(const uint8_t *p, int n);       // queue raw bytes even while muted (MAVLink bridge)
+void kftUartSetBaud(uint32_t baud);
+void kftBrSetBaud(uint32_t baud);               // Update 37b: MAVLink bridge UART = USART2 on H2 TELEMETRY pins (PA3 RX, PA2 TX); (re)opens it
+int  kftBrRead();                               // next byte from the flight controller or -1
+void kftBrRaw(const uint8_t *p, int n);         // bytes to the flight controller
+void kftBrPoll();                               // push queued bytes out             // re-open the UART with another baud rate
+
+void kftBootLogf(const char *fmt, ...);         // print now + remember
+const char *kftBootLogText();                   // everything remembered so far
+
+void kftRadioBootCheck(bool beginOk);           // call right after Radio.Begin()
+void kftRfReport(char *buf, size_t n);          // text for the `rf` command
+const char *kftResetCauseText();
+const char *kftResetCauseShort();               // Update 44: "pwr", "pin", "soft", "bor", "wdg" or "?"
+bool kftResetWasSoftware();                     // Update 44: this boot came from a software reset
+void kftRadioPoll();                            // call every main-loop pass: services radio IRQs if DIO1 is high
+
+// Radio packet counters (diagnostics, shown by `rf` / `status`).  Incremented in the radio ISRs.
+enum { KFT_C_IRQ_RX = 0,   // RX-done interrupts (any packet incl. CRC errors)
+       KFT_C_BADCRC,       // radio reported CRC / timeout error
+       KFT_C_PKT_OK,       // packets accepted
+       KFT_C_TXDONE,       // transmit-done interrupts
+       KFT_C_POLLHIT,      // radio IRQs that only the polling fallback caught (DIO1 interrupt missed them)
+       KFT_C_BUSYTO,       // times the E28 BUSY line stayed high > 1 ms (BUSY wire stuck/loaded)
+       KFT_C_COUNT };
+extern volatile uint32_t kftCnt[KFT_C_COUNT];
+extern volatile bool kftPollPause;   // true = timer poll stands aside (rfscan / rssi / cw own the radio)
+#define KFT_BUSY_LEVEL() ((GPIO_PIN_BUSY == UNDEF_PIN) ? -1 : (int)digitalRead(GPIO_PIN_BUSY))
+
+// Over-the-air hardware tests (both boards).  Both stop the normal ELRS radio activity: type `reboot` afterwards.
+void kftRfCw(uint32_t ms);                      // blocking: unmodulated 2440 MHz carrier for ms milliseconds
+void kftRfRssi(char *buf, size_t n);            // blocking ~1.2 s: listen on 2440 MHz, report instantaneous RSSI
+
+#endif // TARGET_TX
