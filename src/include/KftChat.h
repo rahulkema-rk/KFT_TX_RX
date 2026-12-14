@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 #define KFT_CHAT_MARK 0xFC      // first byte of a chat frame: [MARK][len][text...]; not used by CRSF/MSP
+#define KFT_HELLO_MARK 0xFB     // Update 46: [MARK][3][0][0xFB][version] TX->RX: "telemetry acks also ride in MSP packets"
 #define KFT_CHAT_MAX  32        // characters per message
 
 enum { KFT_CHAT_OK = 0, KFT_CHAT_NOLINK = 1, KFT_CHAT_BUSY = 2, KFT_CHAT_EMPTY = 3 };
