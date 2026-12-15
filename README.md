@@ -1,64 +1,197 @@
-![Banner](https://github.com/ExpressLRS/ExpressLRS-Hardware/blob/master/img/banner.png?raw=true)
+# KFT T12 Transmitter & Receiver Firmware
 
-<center>
+Firmware for the **KFT T12 handheld drone transmitter** and the **KFT receiver**: a 2.4 GHz long-range
+radio-control link with a built-in **MAVLink telemetry bridge**, so Mission Planner can talk to the drone
+through the transmitter.
 
-[![Release](https://img.shields.io/github/v/release/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/releases)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/ExpressLRS/ExpressLRS/build.yml?logo=github&style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/actions)
-[![License](https://img.shields.io/github/license/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/blob/master/LICENSE)
-[![Stars](https://img.shields.io/github/stars/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/stargazers)
-[![Chat](https://img.shields.io/discord/596350022191415318?color=%235865F2&logo=discord&logoColor=%23FFFFFF&style=flat-square)](https://discord.gg/expresslrs)
+Based on **ExpressLRS 3.5.0** (open source, GPL-3.0), extended by KFT.
 
-</center>
+---
 
-## Support ExpressLRS
-You can support ExpressLRS by contributing code, testing new features, sharing your ideas, or helping others get started. We are exceptionally grateful for those who donate their time to our passion.
+## Version
 
-If you don't have time to lend a hand in that way but still want to have an impact, consider donating. Donations are used for infrastructure costs and to buy test equipment needed to further the project and make it securely accessible. ExpressLRS accepts donations through Open Collective, which provides recognition of donors and transparency on how that support is utilized.
+| Item | Value |
+|---|---|
+| Firmware | **KFT Update 49** (latest) |
+| Status | Built, **not yet tested on hardware**, not cleared for flight |
+| Last known good | **KFT Update 48** (`KFT_UPDATE_48-good/`) |
+| Base | ExpressLRS 3.5.0 |
+| Branch | `kft-h743-board` |
+| Transmitter USB name | `KFT_T12_V2_ELRS` (V2), `KFT_T12_ELRS` (V1) |
+| Device name | `KFT T12 V2 2.4GHz` (TX), `KFT 2400 RX` (F405 RX) |
 
-[![Open Collective backers](https://img.shields.io/opencollective/backers/expresslrs?label=Open%20Collective%20backers&style=flat-square)](https://opencollective.com/expresslrs)
+### Ready-made binaries
 
-We appreciate all forms of contribution and hope you will join us on Discord!
+| Folder | File | Flash to | md5 |
+|---|---|---|---|
+| `KFT_UPDATE_49/` | `TX_V2_update49.bin` | T12 V2 transmitter, normal use (100 mW) | `2cd398f763938bf7129f6b1007a0689c` |
+| `KFT_UPDATE_49/` | `TX_V2_update49_10mW.bin` | T12 V2 transmitter, ground range test only (10 mW) | `bcdb128d28d36a55dcd23af8aceffe54` |
+| `KFT_UPDATE_49/` | `RX_F405_update49.bin` | F405 receiver | `59c91058be1979fb70b8710dc8f5ed72` |
+| `KFT_UPDATE_48-good/` | `TX_V2_update48.bin` | T12 V2 transmitter (rollback) | `1b2acedf108ad4ba6a5f4c3f17987245` |
+| `KFT_UPDATE_48-good/` | `RX_F405_update48.bin` | F405 receiver (rollback) | `49b6684385e076502510e482ddda5b5c` |
 
-## Website
-For general information on the project please refer to our guides on the [website](https://www.expresslrs.org/), and our [FAQ](https://www.expresslrs.org/2.0/faq/)
+Always flash the **TX and RX from the same update** together. Each update folder also has its notes,
+a laptop test procedure (PDF) and the full source (`KFT_source_update<N>.tar.gz`).
 
-## About
+---
 
-ExpressLRS is an open source Radio Link for Radio Control applications. Designed to be the best FPV Racing link, it is based on the fantastic Semtech **SX127x**/**SX1280** LoRa hardware combined with an Espressif or STM32 Processor. Using LoRa modulation as well as reduced packet size it achieves best in class range and latency. It achieves this using a highly optimized over-the-air packet structure, giving simultaneous range and latency advantages. It supports both 900 MHz and 2.4 GHz links, each with their own benefits. 900 MHz supports a maximum of 200 Hz packet rate, with higher penetration. 2.4 GHz supports a blistering fast 1000 Hz on [EdgeTX](http://edgetx.org/). With hundreds of different hardware targets from a wide range of hardware manufacturers, the choice of hardware is constantly growing, with different hardware suited to different requirements.
+## Transmitter specifications (KFT T12 V2)
 
-## Configurator
-To configure your ExpressLRS hardware, the ExpressLRS Configurator can be used, which is found here:
+| Item | Specification |
+|---|---|
+| Processor | STM32H743VGT6, Arm Cortex-M7, 400 MHz, 1 MB flash |
+| Radio modules | 2 × Ebyte **E28-2G4M27SX** (Semtech SX1281 + power amplifier/LNA) |
+| Frequency band | 2.4 GHz ISM (2400–2480 MHz), frequency hopping |
+| Air mode | 333 Hz Full (LoRa SF5) |
+| Output power | 10 / 25 / 50 / 100 mW selectable (nominal values, to be measured); Update 49: fixed 100 mW |
+| Antenna | Use the **RF1 (U2)** connector. Update 49 transmits on radio 1 only; both radios receive |
+| Sticks | 2 gimbals (4 analog axes) |
+| Switches | 4 × three-position switches (E, F, G, H) |
+| Buttons | 4 push buttons (A–D) with LEDs; bind/power button |
+| Indicators | Link LED, bind LED, buzzer (2.7 kHz) |
+| Battery | Power on/off, battery LEDs and battery sensing handled by an ATtiny1614 on the board |
+| USB | USB-C (native USB, DFU flashing) and USB-B (CP2102N serial console) |
+| Console | 115200 baud, 8N1 |
+| Programming | ST-Link (SWD) or USB DFU |
 
-https://github.com/ExpressLRS/ExpressLRS-Configurator/releases/
+Earlier model **KFT T12 V1**: STM32F405RGT6 (168 MHz) with one E28-2G4M27SX module.
 
-## Community
-We have both a [Discord Server](https://discord.gg/expresslrs) and [Facebook Group](https://www.facebook.com/groups/636441730280366), which have great support for new users and constant ongoing development discussion
+## Receiver specifications
 
-## Features
+| Item | KFT RX (F405), in use now | KFT RX V2 (H743), next |
+|---|---|---|
+| Processor | STM32F405RGT6, 168 MHz | STM32H743VGT6, 400 MHz |
+| Radio | 1 × E28-2G4M27SX | 2 × E28-2G4M27SX |
+| Output to flight controller | CRSF (420000 baud) | SBUS (default, no external inverter needed) or CRSF |
+| Telemetry to flight controller | MAVLink bridge on the TELEMETRY header | MAVLink bridge on the TELEMETRY header |
+| Telemetry power | Fixed 100 mW (Update 49) | Fixed 100 mW |
+| Binding | Binding phrase, 3 short power cycles, bind pad, or console `bind` | Same |
+| Console | USART1, 115200 8N1 | USART1, 115200 8N1 |
 
-ExpressLRS has the following features:
+## Channels
 
-- Up to 1000 Hz Packet Rate
-- Telemetry (Betaflight Lua Compatibility)
-- Wifi Updates
-- Bluetooth or WiFi Sim Joystick
-- Oled & TFT Displays
-- 2.4 GHz, 900 MHz, and Dual-Band RC Link
-- SMD Antenna - allows for easier installation into micros
-- Supported receiver protocols: CRSF, SBUS, SUMD, HoTT Telemetry, and PWM
-- VTX and VRX Frequency adjustments from the Lua
-- Bind Phrases - no need for button binding
+| Channel | Resolution | Use |
+|---|---|---|
+| CH1–CH4 | 10 bit | Sticks |
+| CH5 | 1 bit | Arm switch |
+| CH6–CH12 | 7 bit | Switches and buttons (any input can be mapped to any channel) |
+| CH13–CH16 | — | Not sent |
 
-with many more features on the way!
+Buttons: a short press sends a high value (about 1950 µs); a 3-second press returns the channel to centre (1500 µs).
 
-## Supported Hardware
+---
 
-ExpressLRS currently supports hardware from a wide range of manufacturers. In principle, the targets listed in the [ExpressLRS Configurator](https://github.com/ExpressLRS/ExpressLRS-Configurator/releases/) are tested and supported hardware.
+## What KFT added to ExpressLRS
 
-Please refer to the [Hardware Selection] page (https://www.expresslrs.org/hardware/hardware-selection/) on the website for guidance. We do not manufacture any of our hardware, so we can only provide limited support for faulty hardware.
+- **Stand-alone transmitter**: sticks, switches and buttons are read directly by the STM32 (no OpenTX/EdgeTX radio needed),
+  with calibration, channel mapping, a median filter on the sticks and button behaviour settings.
+- **MAVLink telemetry bridge**: Mission Planner connects to the drone **through the transmitter**. Parameter cache and
+  gap filling on the TX, packed RC/parameter messages and a scheduler on the RX, so all ~1,059 ArduPilot parameters
+  arrive over the small radio link.
+- **SBUS output** on the receiver (H743), CRSF on the F405 receiver.
+- **Receiver remote commands**: configure the receiver over the radio link.
+- **Chat**: short text messages between the TX and RX consoles.
+- **Console** for setup and testing: `help`, `bind`, `power`, `map`, `cal`, `btn`, `sticks`, `pins`, `led`, `beep`,
+  `mav`, `sbus`, `chat`, `selftest` and more.
+- **Link meter** in Mission Planner's Messages tab:
+  `LNK u<uplink dBm> q<uplink quality> s<SNR> d<radio1>/<radio2 dBm> q<downlink quality> s<SNR> p<power mW>`.
+- **ExpressLRS fix**: a data-loss bug in the telemetry sender/receiver that hit every uplink MAVLink packet (Update 48).
 
-## Developers
+---
 
-If you are a developer and would like to contribute to the project, feel free to join the [discord](https://discord.gg/expresslrs) and chat about bugs and issues. You can also look for issues at the [GitHub Issue Tracker](https://github.com/ExpressLRS/ExpressLRS/issues). The best thing to do is to submit a Pull Request to the GitHub Repository.
+## Change history
 
-![](https://github.com/ExpressLRS/ExpressLRS-Hardware/blob/master/img/community.png?raw=true)
+| Update | Main change | Result |
+|---|---|---|
+| 25–31 | F405 TX + RX: storage, SBUS set on first boot, telemetry 1:2, RX console | Link and SBUS working; Mission Planner slow |
+| 32 | Compact RC/parameter messages | — |
+| 33 / 33a | Port to V2 boards (H743 TX + H743 RX), dual radio; DIO1 pin fix (PB5) | First link with the H743 TX |
+| 35 | SBUS also on PB10 | Working, RC in Mission Planner via FC |
+| 36 | Median filter on sticks | Working, best RC feel |
+| 37–39 | Button stretch, compact parameters, MAVFTP blocked, TX telemetry 1:2 | Mixed / not reported |
+| 40–42b | Link meter lines, faster attitude, radio retry, RX auto-restart | Mission Planner via TX unreliable |
+| 44–46b | RX self-restart, TX parameter cache, buffer-overrun fix | Connects, parameters slow (up to ~32 min) |
+| 47 | Air mode 333 Hz + 12-channel mode, parameter prefetch | All 1,059 parameters in 5–9 min |
+| **48** | ExpressLRS telemetry data-loss fix, gap filling, stream re-sync | **Good**: Mission Planner connects with all parameters in 3 min, reconnects in 1 min; HUD and RC only milliseconds behind |
+| 48r | Range-test build, `LNK` link meter, fixed power | Range only 20–25 m (hardware loss suspected) |
+| **49** | TX transmits on radio 1 only, power fixed at 100 mW (enforced), RX telemetry 100 mW, both TX radios shown in `LNK` | Built, untested |
+
+Full details: `KFT_Update_Tracker.pdf`, `KFT_update_reconcile.pdf`, and the developer guide in `KFT_Developer_Guide/`.
+
+---
+
+## Known issues
+
+- **Short range (20–25 m)** in the Update 48r ground test; several km is expected at 50 mW. About 40–45 dB of
+  signal is missing, which points to **hardware**. Check first:
+  1. SMA vs RP-SMA mismatch between antenna and connector
+  2. Antenna must be for **2.4 GHz** (2400–2500 MHz)
+  3. IPEX (u.FL) cable clicked onto the E28 module and not damaged
+  4. Which E28 output (module IPEX or board SMA) is used
+  5. Hand-added TX_EN (PB9) and RX_EN (PB8) wires on the receiver
+- Output power values are nominal: **measure before flying**.
+- Long-range air modes (100 Hz / 50 Hz, higher LoRa SF) are planned for Update 50, after the hardware loss is fixed.
+
+---
+
+## Build
+
+Requires [PlatformIO](https://platformio.org/).
+
+```bash
+cd src
+pio run -e KFT_T12_H743_TX_via_STLINK       # T12 V2 transmitter
+pio run -e KFT_RX_2400_F405_via_DFU         # F405 receiver
+pio run -e KFT_RX_H743_via_STLINK           # H743 receiver V2
+```
+
+| Build environment | Use |
+|---|---|
+| `KFT_T12_H743_TX_via_STLINK` / `_via_DFU` | T12 V2 transmitter |
+| `KFT_T12_H743_TX_RANGE10MW_via_DFU` | T12 V2, fixed 10 mW for range tests |
+| `KFT_T12_H743_TX_SINGLE_RADIO_via_STLINK` | T12 V2 with only RF module 1 fitted |
+| `KFT_T12_2400_TX_via_STLINK` / `_via_DFU` | T12 V1 (F405) transmitter |
+| `KFT_RX_2400_F405_via_STLINK` / `_via_DFU` | F405 receiver |
+| `KFT_RX_H743_via_STLINK` / `_via_DFU` | H743 receiver V2 |
+| `KFT_RX_H743_SINGLE_RADIO_via_STLINK` | H743 receiver with only RF module 1 fitted |
+| `*_DEBUG` | Debug log and stick dump on USART1 |
+
+Build settings: `src/targets/kft_t12.ini`, `src/targets/kft_rx.ini`. Pin maps: `src/include/target/KFT_*.h`.
+Binding phrase and options: `src/user_defines.txt`.
+
+## Flash
+
+- **ST-Link (SWD)**: `pio run -e <env>_via_STLINK -t upload`
+- **USB DFU**: hold the BOOT switch while plugging in USB-C, then `pio run -e <env>_via_DFU -t upload`,
+  or flash a `.bin` from the update folders with STM32CubeProgrammer at address `0x08000000`.
+- No ExpressLRS bootloader is needed; the STM32's built-in ROM bootloader is used.
+
+## Using it
+
+1. Flash the TX and RX from the **same update**.
+2. Fit the antenna on **RF1 (U2)** on both TX and RX.
+3. Power both. They bind automatically with the built-in binding phrase (or press the bind button 3 times quickly).
+4. Connect the receiver's TELEMETRY header to the flight controller (SBUS/CRSF for RC, UART for MAVLink).
+5. Connect Mission Planner to the transmitter's USB port to see the drone's telemetry and parameters.
+
+---
+
+## Supporting websites
+
+| Topic | Link |
+|---|---|
+| ExpressLRS documentation | https://www.expresslrs.org/ |
+| ExpressLRS source code | https://github.com/ExpressLRS/ExpressLRS |
+| ExpressLRS Configurator | https://github.com/ExpressLRS/ExpressLRS-Configurator |
+| PlatformIO (build tool) | https://docs.platformio.org/ |
+| Semtech SX1281 radio chip | https://www.semtech.com/products/wireless-rf/lora-connect/sx1281 |
+| Ebyte (E28-2G4M27SX radio module) | https://www.cdebyte.com/ |
+| STM32H743VG processor | https://www.st.com/en/microcontrollers-microprocessors/stm32h743vg.html |
+| STM32CubeProgrammer (flashing) | https://www.st.com/en/development-tools/stm32cubeprog.html |
+| Mission Planner | https://ardupilot.org/planner/ |
+| MAVLink protocol | https://mavlink.io/ |
+
+## License
+
+This firmware is based on [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS) and is licensed under
+**GPL-3.0** (see `LICENSE`). KFT changes are released under the same license.
